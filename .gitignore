@@ -1,0 +1,19 @@
+# Build outputs
+/build/
+/out/
+*.obj
+*.pdb
+*.ilk
+*.exe
+*.dll
+*.lib
+
+# Local reference material (service manual scans etc.)
+/docs/
+
+# IDE / OS
+.vs/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
