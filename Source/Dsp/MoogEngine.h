@@ -76,6 +76,7 @@ namespace moog
         float modMeterValue() const { return modMeter.load (std::memory_order_relaxed); }
         int   activeNoteValue() const { return activeNoteMeter.load (std::memory_order_relaxed); }
         float ampLevel() const { return ampMeter.load (std::memory_order_relaxed); }
+        float overloadLevel() const { return overloadMeter.load (std::memory_order_relaxed); }
 
     private:
         void updateEnvTimes();
@@ -118,13 +119,16 @@ namespace moog
         // modulation / controllers
         float pitchBend = 0.0f;   // normalised -1..+1
         float modWheel = 0.0f;
+        float bendSm = 0.0f, modSm = 0.0f;   // de-zippered controller values
         float lfoPhase = 0.0f;
         float lastOsc3 = 0.0f, lastNoise = 0.0f, modSigSm = 0.0f;
         float decPrev = 0.0f;
+        float blockMixPeak = 0.0f;
 
         std::atomic<float> keyEnv[128];
         std::atomic<float> modMeter { 0.0f };
         std::atomic<int>   activeNoteMeter { -1 };
         std::atomic<float> ampMeter { 0.0f };
+        std::atomic<float> overloadMeter { 0.0f };
     };
 }

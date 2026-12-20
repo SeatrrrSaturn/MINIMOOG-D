@@ -46,11 +46,18 @@ float Engine::oscWave (int wave, float phase, float dt, int oscIndex)
 
         case W_SAW_TRI:
         {
-            const float saw = 2.0f * phase - 1.0f - polyBlep (phase, dt);
+            // Continuous asymmetric triangle (fast return, 3:1 slope ratio):
+            // sits between the plain triangle and the hard-reset sawtooth.
             if (oscIndex == 2)
-                return -saw * 0.9f; // oscillator 3 substitutes reverse sawtooth
-            const float tri = 1.0f - 4.0f * std::fabs (phase - 0.5f);
-            return 0.52f * saw + 0.48f * tri;
+            {
+                // Oscillator 3 substitutes a reverse sawtooth for saw-triangle.
+                const float saw = 2.0f * phase - 1.0f - polyBlep (phase, dt);
+                return -saw * 0.9f;
+            }
+            const float rise = 0.75f;
+            if (phase < rise)
+                return -1.0f + 2.0f * (phase / rise);
+            return 1.0f - 2.0f * ((phase - rise) / (1.0f - rise));
         }
 
         case W_SAW:
@@ -115,9 +122,12 @@ void Engine::reset()
     pink0 = pink1 = pink2 = 0.0f;
     lastOsc3 = lastNoise = modSigSm = decPrev = 0.0f;
     lfoPhase = 0.0f;
+    bendSm = modSm = 0.0f;
+    blockMixPeak = 0.0f;
     activeNoteMeter.store (-1, std::memory_order_relaxed);
     ampMeter.store (0.0f, std::memory_order_relaxed);
     modMeter.store (0.0f, std::memory_order_relaxed);
+    overloadMeter.store (0.0f, std::memory_order_relaxed);
     for (int i = 0; i < 128; ++i) keyEnv[i].store (0.0f, std::memory_order_relaxed);
 }
 
@@ -254,13 +264,27 @@ float Engine::renderSample (float sampleRate, float dt, float extSample)
     ampEnv.step();
     fltEnv.step();
 
-    // Glide / portamento
+    // De-zipper wheel controllers (about 4 ms).
+    const float ctlC = 1.0f - std::exp (-dt / 0.004f);
+    sm (bendSm, pitchBend, ctlC);
+    sm (modSm, modWheel, ctlC);
+
+    // Glide / portamento: the Model D is proportional (constant-rate) glide,
+    // moving linearly in pitch at one octave per mapGlideSec(glideTime).
     if (cur.glideOn)
     {
-        const float gs = mapGlideSec (cur.glideTime);
-        const float c = 1.0f - std::exp (-1.0f / (gs * sampleRate));
-        curNote += (targetNote - curNote) * c;
-        if (std::fabs (targetNote - curNote) < 1.0e-4f) curNote = targetNote;
+        const float secPerOct = mapGlideSec (cur.glideTime);
+        const float stepSemi = (12.0f / secPerOct) * dt;
+        if (curNote < targetNote)
+        {
+            curNote += stepSemi;
+            if (curNote > targetNote) curNote = targetNote;
+        }
+        else if (curNote > targetNote)
+        {
+            curNote -= stepSemi;
+            if (curNote < targetNote) curNote = targetNote;
+        }
     }
     else
     {
@@ -280,16 +304,20 @@ float Engine::renderSample (float sampleRate, float dt, float extSample)
     if (lfoPhase >= 1.0f) lfoPhase -= 1.0f;
     const float lfoSig = 1.0f - 4.0f * std::fabs (lfoPhase - 0.5f);
 
-    // Modulation: OSC-3 / noise source plus dedicated LFO, scaled by mod wheel.
+    // Modulation: OSC-3 / noise source feeds the wheel bus; the dedicated LFO
+    // (EXT drawer) is independent of the wheel position.
     const float rawMod = (1.0f - cur.modMix) * lastOsc3 + cur.modMix * lastNoise;
-    modSigSm += (rawMod - modSigSm) * 0.18f;
-    const float modTotal = clampf (modSigSm + lfoSig * cur.lfoAmount, -2.0f, 2.0f);
-    const float modDepth = (cur.oscModOn ? modWheel : 0.0f) * cur.modAmount;
+    modSigSm += (rawMod - modSigSm) * 0.32f;
+    const float wheelDepth = (cur.oscModOn ? modSm : 0.0f) * cur.modAmount;
+    const float lfoSrc = lfoSig * cur.lfoAmount;
     const bool modToPitch = cur.modTarget != 1;
     const bool modToFilter = cur.modTarget != 0;
-    const float pitchModSemi = modToPitch ? modDepth * 7.0f * modTotal : 0.0f;
+    const float pitchModSemi = modToPitch
+        ? clampf (wheelDepth * 7.0f * modSigSm + lfoSrc * 1.2f, -9.0f, 9.0f) : 0.0f;
+    const float filterModOct = modToFilter
+        ? clampf (wheelDepth * 2.0f * modSigSm + lfoSrc * 1.2f, -4.0f, 4.0f) : 0.0f;
 
-    const float base = curNote + cur.masterTune * 0.01f + pitchBend * cur.bendRange;
+    const float base = curNote + cur.masterTune * 0.01f + bendSm * cur.bendRange;
 
     const float n1 = base + kRangeSemi[cur.osc1Range] + pitchModSemi + (drift1 + d1) * 0.01f;
     const float n2 = base + kRangeSemi[cur.osc2Range] + (float) cur.osc2Coarse + cur.osc2Fine * 0.01f
@@ -344,22 +372,33 @@ float Engine::renderSample (float sampleRate, float dt, float extSample)
     if (cur.osc3On)   mix += o3 * cur.osc3Level;
     if (cur.noiseOn)  mix += nz * cur.noiseLevel;
     if (cur.extInOn && cur.extInLevel > 0.0f) mix += extSample * cur.extInLevel;
+    blockMixPeak = std::max (blockMixPeak, std::fabs (mix));
     mix = std::tanh (mix * 1.25f);
 
     // Filter cutoff control: manual + contour + keyboard tracking + modulation
     const float kbdAmt = (cur.kbdTrack1 ? 1.0f / 3.0f : 0.0f) + (cur.kbdTrack2 ? 2.0f / 3.0f : 0.0f);
     const float keyOct = kbdAmt * (curNote - 60.0f) / 12.0f;
-    const float modOct = modToFilter ? modDepth * 2.0f * modTotal : 0.0f;
     const float contourLevel = cur.fltEnvOn ? fltEnv.level : 0.0f;
-    const float oct = cur.cutoff * 11.0f + cur.contourAmt * 5.5f * contourLevel + keyOct + modOct;
+    const float oct = cur.cutoff * 11.0f + cur.contourAmt * 5.5f * contourLevel + keyOct + filterModOct;
     float fc = 10.0f * std::pow (2.0f, clampf (oct, 0.0f, 11.0f));
     fc = clampf (fc, 8.0f, 0.42f * sampleRate);
 
-    // 4-pole transistor ladder (0.5 ms internal integration at 2x oversampling)
+    // 4-pole transistor ladder, zero-delay feedback form at 2x oversampling.
+    // Each stage is a TPT one-pole lowpass; the linear feedback loop is solved
+    // for y4 in closed form so self-oscillation tracks cutoff without a
+    // one-sample delay, then the input differential pair saturates the sum.
     const float g = std::tan (kPi * fc / sampleRate);
     const float G = g / (1.0f + g);
+    const float G2 = G * G, G3 = G2 * G, G4 = G2 * G2;
     const float k = cur.emphasis * 4.35f;
-    float u = std::tanh (mix * 1.10f - k * y4);
+    const float c1 = (1.0f - G) * z1;
+    const float c2 = (1.0f - G) * z2;
+    const float c3 = (1.0f - G) * z3;
+    const float c4 = (1.0f - G) * z4;
+    const float S = G3 * c1 + G2 * c2 + G * c3 + c4;
+    const float x = mix * 1.10f;
+    const float y4lin = (G4 * x + S) / (1.0f + k * G4);
+    float u = std::tanh (x - k * y4lin);
 
     float v = (u - z1) * G; float a1 = v + z1; z1 = a1 + v; u = a1;
     v = (u - z2) * G; float a2 = v + z2; z2 = a2 + v; u = a2;
@@ -428,5 +467,7 @@ void Engine::process (float* outL, float* outR, int numSamples, const float* ext
     activeNoteMeter.store ((gate || ampEnv.active()) ? lastNote : -1, std::memory_order_relaxed);
     ampMeter.store (env, std::memory_order_relaxed);
     modMeter.store (clampf (modSigSm, -1.0f, 1.0f), std::memory_order_relaxed);
+    overloadMeter.store (clampf (blockMixPeak, 0.0f, 4.0f), std::memory_order_relaxed);
+    blockMixPeak = 0.0f;
 }
 }

@@ -34,13 +34,15 @@ Pitch Bend Range（1–12 半音）、Mod Wheel Amount、Mod Target（PITCH/FILT
 
 ## 音源架构
 
-- 3 振荡器单音架构，波形 TRI / SAW-TRI / SAW / SQR / WIDE / NARROW；OSC-3 可切 KBD 或低频调制源；OSC-2/3 硬同步可选。
-- 可选调制源：OSC-3 或 NOISE（白/粉）；triangle LFO；Mod Wheel（CC1 或界面调制轮）按 Mod Wheel Amount 与 Mod Target 调制。
-- 24 dB/oct 四极晶体管梯形低通滤波器，10 Hz–20.48 kHz，高 Emphasis 可自激。
+- 3 振荡器单音架构，波形 TRI / SAW-TRI（连续非对称三角-锯齿混合）/ SAW / SQR / WIDE / NARROW；OSC-3 可切 KBD 或低频调制源；OSC-2/3 硬同步可选；OSC-3 saw-tri 档为反向锯齿。
+- 可选调制源：OSC-3 或 NOISE（白/粉）；triangle LFO；Mod Wheel（CC1 或界面调制轮）按 Mod Wheel Amount 与 Mod Target 调制；EXT 专用 LFO 独立于调制轮位置工作。
+- 24 dB/oct 四极晶体管梯形低通滤波器，采用零延迟反馈（ZDF）拓扑与输入差分对 tanh 饱和：Self-oscillation 频率精确锁定 Cutoff、最大 Cutoff/Emphasis 下稳定不失控，10 Hz–20.48 kHz。
+- GLIDE 按 Model D 原机比例式（Constant Rate）滑音：音高线性移动，八度滑音时间 12 ms–7.2 s，音程越大滑音越长。
 - 2× 内部过采样 + 2× 抽取滤波。
 - 可选 External 立体声输入总线：宿主中启用侧链/外部输入后，由 MIXER 的 External Input Volume 与蓝色 On 翘板控制。
+- Overload 灯由 MIXER 过载峰值驱动，不再是固定音量阈值。
 - **预设**：32 个工厂预设（A/B/C/D 四组 × 8），`<` `>` 或点击顶部 PATCH 条切换；MANUAL / WRITE 支持手动与用户槽保存。
-- **演奏**：鼠标或 MIDI 键盘；按键按音量包络亮度、LFO 色相高亮；低音优先；弯音轮松手回中。
+- **演奏**：鼠标或 MIDI 键盘；按键按音量包络亮度、LFO 色相高亮；低音优先；弯音与调制轮带 4 ms 去拉链平滑并回中/保持。
 - 参数总数 2132；新增 `oscModOn`、`extInOn`；`modMix` 连续 0–1；`osc2Coarse/osc3Coarse` 范围 ±7 半音。所有参数与预设随工程状态完整保存。
 
 ## 构建
@@ -60,7 +62,7 @@ ninja -C D:\work\moog\build MoogPlugin_VST3 MoogShot MoogHostTest MoogMiniHost m
 
 ## 验证工具
 
-- `moog_tests.exe`：调音、共鸣、自激频率、基准速度、32 预设渲染检查、生成 4 个 demo WAV（新版本：25× 实时）。
+- `moog_tests.exe`：调音、比例式 Glide 中间点/落点频率、最大 Cutoff/Emphasis 稳定性、LFO 独立性、共鸣、自激频率（ZDF 锁定 452 Hz）、基准速度、32 预设渲染检查、生成 4 个 demo WAV。
 - `MoogHostTest.exe`：用 JUCE VST3 宿主加载新 VST3，检查 32 programs、2132 params、state、2 个新硬件面板参数、32 预设 0 静音。
 - `MoogShot.exe`：离屏渲染 `moog_ui.png`、`moog_ui_brass.png`、`moog_ui_keys.png`、`moog_ui_ext.png`。
 - `MoogMiniHost.exe`：最小 GUI 宿主，打开插件真实窗口。

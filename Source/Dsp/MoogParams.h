@@ -31,7 +31,7 @@ namespace moog
         // controllers
         bool  glideOn = false;
         bool  oscModOn = true;         // OSCILLATOR MODULATION rocker
-        float glideTime = 0.16f;       // 0..1 -> 1 ms .. 4 s
+        float glideTime = 0.16f;       // 0..1 -> constant-rate glide, 12 ms .. 7.2 s per octave
         float modMix = 0.0f;           // 0 = OSC-3, 1 = NOISE (continuous blend)
         float bendRange = 7.0f;        // pitch bend range, 1..12 semitones
         float modAmount = 1.0f;        // mod wheel amount 0..1
@@ -138,10 +138,11 @@ namespace moog
         return 0.001f * std::pow (10000.0f, clamp01 (x));
     }
 
-    // Glide time: 1 ms .. 4 s.
+    // Glide: Model D portamento is proportional (constant rate in pitch),
+    // the knob sets the time to glide one octave: 12 ms .. 7.2 s.
     inline float mapGlideSec (float x)
     {
-        return 0.001f * std::pow (4000.0f, clamp01 (x));
+        return 0.012f * std::pow (600.0f, clamp01 (x));
     }
 
     // Filter cutoff: 10 Hz .. 20.48 kHz.

@@ -1593,7 +1593,7 @@ struct MoogEditor::Impl
         if (manualBtn) manualBtn->setActive (proc.isManual());
 
         const bool pwr = proc.readParams().mainOutput;
-        const bool ovl = proc.uiAmpLevel() > 0.58f;
+        const bool ovl = proc.uiOverload() > 0.95f;
         if (pwr != lastPower || ovl != lastOverload)
         {
             lastPower = pwr;

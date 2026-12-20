@@ -48,6 +48,7 @@ public:
     float uiModMeter() const { return engine.modMeterValue(); }
     int   uiActiveNote() const { return engine.activeNoteValue(); }
     float uiAmpLevel() const { return engine.ampLevel(); }
+    float uiOverload() const { return engine.overloadLevel(); }
 
     void uiNoteOn (int note);
     void uiNoteOff (int note);
